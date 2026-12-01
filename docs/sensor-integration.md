@@ -24,17 +24,18 @@ alignment/calibration remains a board qualification step.
 Acceleration freshness uses data-ready status. Gyro data-ready is a short pulse
 unsuitable for polling; its 200 Hz conversion rate exceeds the 100 Hz poll rate.
 Barometer status is checked once per poll. Cached ADC data retains validity and
-age, with freshness clear and stale status set. Read failures report errors
-separately from a successful status read with no new data. No barometer data is
-valid before its first successful read.
+age with freshness clear. The stale error is set only before the first
+conversion or when the last conversion is more than 200 ms old. SPI read
+failures set a separate error bit.
 
 ## Storage task boundary
 
 `acquisition_init()` creates the SPI mutex, acquisition event flags, sensor thread
 (priority 5, 2048-byte stack), processing thread (priority 10, 4096-byte stack),
-`sensor_to_process` (32 × 64 bytes) and `records_to_data` (128 × 64 bytes).
+`sensor_to_process` (32 × 64 bytes) and `records_to_data` (256 × 64 bytes).
 
-The future priority-15 storage task owns session controls:
+The priority-15 storage task will own session controls. Implement the hooks in
+`storage_service.c` using the [flash training handoff](flash-training.md):
 
 1. Identify/recover flash and establish the session ID and positive reference
    pressure. Persist versioned `sensors_metadata`: IDs, actual register settings
@@ -59,11 +60,14 @@ The future priority-15 storage task owns session controls:
 
 Sensor attempts both deliveries independently with `TX_NO_WAIT`. Processing
 produces one result per accepted input and attempts one nonblocking log delivery.
-No fake storage task drains queues or claims persistence. Session commands remain
-NOT_READY until storage registers USB readiness. STOP affects session records;
+The data task writes verified committed records before counting them durable.
+Session commands remain NOT_READY during initial recovery. STOP affects session records;
 live RAM snapshots continue updating.
 
-Storage must use `spi_bus_read`/`spi_bus_write`. The priority-inheritance mutex
+Sensors use `spi_bus_read`/`spi_bus_write`; the merged W25Q driver holds the same
+global `spi1_mutex` for its complete transactions. The mutex is created once by
+`spi_bus_init()` during acquisition setup, before flash or sensor tasks run.
+The priority-inheritance mutex
 covers header/dummy/payload and select cleanup on all paths. Mutex acquisition
 is bounded to about 100 ms and each HAL transfer to 10 ms. Selects PB11–PB14 are
 exclusive. Release SPI during flash internal busy time, queue waits and USB I/O.
@@ -101,6 +105,7 @@ queue pressure, start/stop and real worker drain, live framing, CRC and schema
 rejection under ASan/UBSan. Debug and Release builds check linkage/memory budgets.
 
 Hardware sensor values, SPI timing, USB and thread high-water marks still need
-a powered board. The current 100 Hz ThreadX tick gives 10 ms timestamp resolution;
-the SDD's 1 ms jitter target is not claimed. Flash storage/recovery, session
-metadata persistence and deletion belong to the remaining flash driver/data task.
+a powered board. The shared timing configuration now sets a 1000 Hz ThreadX
+tick, giving 1 ms timestamp resolution; measured jitter/throughput are not
+claimed. Flash persistence, recovery, metadata and deletion are implemented and
+tested against simulated media; hardware qualification remains required.

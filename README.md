@@ -14,7 +14,7 @@ The STM32CubeMX project and CMake target are **`datalogger`**, using the CrashNB
 
 Read the [included datasheets](datasheets/README.md) and cite their revision and relevant sections in your SDD. The guide shows how queued raw/processed records become SPI flash bytes and how the data task reads them back for USB download, including write-enable, page boundaries, CRC/commit, address mapping and confirmed sector erasure.
 
-**The specified flash is 32 Mbit = 4 MiB, not 31 MB.** At the proposed rates, storage lasts about four minutes before additional overhead; validate the required recording duration.
+**The specified flash is 32 Mbit = 4 MiB, not 31 MB.** The supplied compact codec stores eight raw samples per 256-byte page. The storage training task is to persist and export those pages.
 
 ## Development dependencies
 
@@ -82,15 +82,12 @@ dfu-util -l
 
 The list should show the intended STM32 DFU device and an internal-flash alternate setting. Keep only the intended DFU target connected: the helper uses alternate setting 0 and does not select by USB serial number. The generated application exposes USB CDC, so a normal serial connection does not mean ROM DFU is active. If no device appears, check boot mode, cable, power, and drivers. A Linux `LIBUSB_ERROR_ACCESS` means USB permissions need attention; install an appropriate udev rule for the actual enumerated device rather than running the entire build as root. After flashing, restore normal boot selection and reset if needed. This uses the MCU's built-in ROM loader and requires no application bootloader in this project.
 
-## Board heartbeat and USB bring-up
+## Flash training and USB bring-up
 
-The firmware toggles PA8 every 500 ms in `heartbeat_thread.c` and prints
-`Heartbeat: <count>` to the RAM log history via `printf` at each toggle to
-validate the print path. The USB CDC
-adapter now accepts the SDD's command lines instead of sending unsolicited
-`alive` lines. Send `STATUS` with DTR asserted for firmware, uptime, identity,
-and transport health. Until the flash/data worker is implemented and connected,
-STATUS reports `state=NOT_READY`; session commands return `ERR NOT_READY`.
+Start with the [flash training handoff](docs/flash-training.md). This branch
+keeps the team's driver and provides the compact page codec and storage
+interfaces. The USB storage backend reports `NOT_READY` until it is implemented.
+The CDC interface identifies as **UBSEDS CrashNBurn Datalogger**.
 
 The [USB client](client/README.md) provides a Tk desktop app and CLI, binary-safe
 CRC-checked exports/resume, explicit deletion confirmation, and saved print
@@ -102,7 +99,7 @@ host captures remain available later.
 BMI088/BMP390 drivers and sensor/processing tasks are wired up. In the GUI,
 enable **Live sensors (bypass flash)** for current readings and saved JSON
 snapshots without a storage backend. CLI: `datalogger_client.py --port <port>
-live --follow`. The flash driver and data task remain to be implemented;
+live --follow`. The flash driver still needs validation and the data task needs persistence and command handling;
 [sensor integration](docs/sensor-integration.md) describes their start/stop,
 record-queue and shared-SPI interfaces.
 
@@ -145,12 +142,11 @@ and the application controller startup. The IOC alone does not encode all of
 these application additions.
 
 If the new image does not enumerate, connect ST-LINK to SWD and check whether
-execution reaches `main`, the heartbeat task, or `Error_Handler`. ROM DFU
+execution reaches `main`, the flash task, or `Error_Handler`. ROM DFU
 (BOOT0/reset with the required boot options) is another independent MCU/USB
 check; it does not require the application to run. Lack of enumeration alone
 cannot distinguish bad firmware from cabling, power, boot selection, or board
-assembly. A blinking LED plus advancing USB uptime confirms MCU execution and
-USB communication; sensor and flash health still need their own checks.
+assembly. Advancing USB uptime confirms MCU execution and USB communication; sensor and flash health still need their own checks.
 
 ## Hardware configuration and regeneration
 
@@ -158,7 +154,9 @@ Open `datalogger.ioc` in CubeMX. Keep the project name `datalogger`, CMake toolc
 
 SPI1 is full-duplex master, mode 0, 8-bit, MSB first, software NSS, currently 8 MHz from a 16 MHz peripheral clock. PA5 is SCK, PA6 MISO, and PA7 MOSI. PB11/PB12/PB13 select the accelerometer/gyroscope/barometer; **PB14 (`flash_CS`) selects the W25Q32JV flash**. All four active-low selects initialize high. PA13/PA14 preserve SWD.
 
-This is a buildable generated starter, not completed logger firmware. The filled SDD defines the intended sensor, processing, and data workers. Sensor/flash driver logic, durable logging, connecting the data worker to the USB queues, timing validation, and hardware tests remain implementation work. The USB transport and client are implemented; they do not fabricate storage sessions. The guide's example timing values are proposals; the IOC and reviewed generated code describe the current configuration.
+This branch builds the current sensor and USB frontend with the flash training
+worker. Durable logging, catalog recovery, and storage USB replies are the
+training implementation work. See [flash training handoff](docs/flash-training.md).
 
 To compile the filled SDD from this repository root:
 

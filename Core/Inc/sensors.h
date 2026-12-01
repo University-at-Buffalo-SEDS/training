@@ -1,6 +1,9 @@
 #pragma once
 #include <stdint.h>
 
+/* This same age limit applies to cached readings used by the logger and client. */
+#define SENSOR_BARO_MAX_AGE_US 200000U
+
 enum {
     SENSOR_ACCEL = 1, SENSOR_GYRO = 2, SENSOR_PRESSURE = 4, SENSOR_TEMP = 8,
     SENSOR_ALTITUDE = 256,

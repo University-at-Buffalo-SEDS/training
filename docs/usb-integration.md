@@ -4,7 +4,7 @@
 
 `Core/Inc/T-Threads.h` follows RFBoard's `RF-Threads.h`: it declares thread
 objects, entry functions, and creation functions. `app_threadx.c` creates the
-heartbeat and acquisition workers; USBX class initialization calls `create_usb_thread()` after installing
+flash and acquisition workers; USBX class initialization calls `create_usb_thread()` after installing
 the class. The USB adapter starts the PMA/DCD/controller once. There is no
 additional generated USB application thread.
 
@@ -14,7 +14,7 @@ additional generated USB application thread.
 | Processing | 10 / 10 | 4096 B | `Core/Src/processing_thread.c` |
 | USB adapter | 20 / 20 | 2048 B | `Core/Src/usb_thread.c` |
 | USB receive | 21 / 21 | 1024 B | `Core/Src/usb_rx_thread.c` |
-| LED heartbeat | 25 / 25 | 2048 B | `Core/Src/heartbeat_thread.c` |
+| Flash/data | 15 / 15 | 4096 B | `Core/Src/flash_thread.c` |
 
 No worker uses a time slice. The extra receive worker is an implementation
 addition to the SDD's single USB adapter: this USBX version's synchronous OUT
@@ -59,7 +59,7 @@ OK START <id>
 OK STOP
 OK ERASE_PREPARE <id> <generation> <token>
 OK ERASE_CONFIRM <operation_id>
-OK OP_STATUS <operation_id> <state> <progress>
+OK OP_STATUS <operation_id> state=<RUNNING|DONE|FAILED> done=<sectors> total=<sectors> error=<code>
 ERR <code> <detail>
 DATA <id> <offset> <length> <crc32_hex8>
 <exactly length binary bytes><LF>
@@ -87,15 +87,21 @@ CLOSE replies then invalidates the connection; reopen DTR before more commands.
 
 ## Connect the flash/data task
 
+The storage task hooks are in `storage_service.c`. See the
+[flash training handoff](flash-training.md) for the client reply contract and
+[storage integration](storage-integration.md) for the target flash format.
+`META id` adds CRC-framed session metadata when STATUS advertises `metadata=1`.
+
 The [sensor integration](sensor-integration.md) supplies shared SPI transactions,
 metadata, record queues and start/stop/drain counters. `LIVE` stays local to the
 adapter even after backend readiness. It serves a RAM snapshot, bypassing flash
 and record queues, with CRC-framed raw and processed envelopes.
 
 `Core/Inc/usb_service.h` is the boundary; USB never calls SPI or uses physical
-addresses. No session persistence is fabricated on this branch. Until the data
-worker registers readiness, STATUS describes `state=NOT_READY` and other session
-commands return `ERR NOT_READY storage_worker_unavailable`.
+addresses. During initial recovery, before the data worker registers readiness,
+STATUS describes `state=NOT_READY` and other session commands return
+`ERR NOT_READY storage_worker_unavailable`. Afterwards the backend serves
+recording, exports, deletion and storage-fault diagnostics.
 
 1. After flash identification and recovery, call `usb_backend_set_ready(1)`.
 2. On each bounded data-worker pass, compare your last connection with
