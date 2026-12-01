@@ -24,11 +24,13 @@ The detector recognizes these default conditions:
 | Acceleration spike | Magnitude at least 2.5 g for 20 ms |
 | Freefall/drop | Magnitude at most 0.35 g for 100 ms |
 | Barometric shift | At least 3 m change within a one-second reference window, with three fresh qualifying readings |
+| Slow descent | Downward trend averaging at least 0.5 m/s in each half of a roughly two-second window, with three fresh qualifying readings |
 
 Barometer samples older than 200 ms and invalid channels are ignored. A sensor
 gap longer than 200 ms resets detector history. These are tunable heuristics in
 `launch_detector.h` and `launch_detector.c`; validate them against real handling,
-noise, launches and drops. The implementation does not infer a flight trajectory.
+noise, launches and drops. Slow descent can also trigger on stairs or elevators
+and does not identify whether a parachute is attached.
 
 A trigger protects the preceding 20 seconds and records the next 300 seconds at
 100 Hz. Triggers during that capture combine reason flags without extending its
@@ -93,7 +95,7 @@ trim, and the reference pressure used to regenerate processed values.
 | 0 | 4 | `DRP2` |
 | 4 | 1 | Version 2 |
 | 5 | 1 | Sample count, 1–8 |
-| 6 | 1 | Trigger reason mask. Zero means no marker. Bits 0, 1, and 2 mean acceleration, freefall, and barometer. |
+| 6 | 1 | Trigger reason mask. Zero means no marker. Bits 0–3 mean acceleration, freefall, barometric shift, and slow descent. |
 | 7 | 1 | Zero-based trigger sample index. If the mask is nonzero, the index must be below the sample count. Otherwise it must be zero. |
 | 8 | 4 | Base sequence |
 | 12 | 8 | Base source timestamp, microseconds |
@@ -137,8 +139,9 @@ word before recovery or export uses it.
 The reader accepts existing DLJ1/version-1 journals and 80-byte physical DLOG
 records. New snapshots use DLJ2/version 2. An update erases the inactive journal,
 writes/verifies/commits it, and only then makes it current. The previous valid
-copy remains available throughout replacement. Unknown nonblank media faults
-without erasing it; fully blank media is initialized after a whole-chip scan.
+copy remains available throughout replacement. Unknown nonblank media reports
+FAULT with code 8 (no catalog). Fully blank media is initialized after a
+whole-chip scan.
 
 Each 4096-byte journal retains the original operation/counter fields at 0–51,
 64 physical file entries of 32 bytes at offset 64, and eight event entries of
@@ -186,6 +189,17 @@ deletion resumes after reset. Completion is committed before allocations are
 freed. Repeated retained confirmations return the same operation ID. Only the
 most recent operation result is retained.
 
+The GUI's **Clear flash…** button can recover a board whose flash has no valid
+catalog. It sends `CLEAR_PREPARE`, then `CLEAR_CONFIRM <token>` only if the
+user approves erasing all on-board data. The token is bound to the current
+connection and expires after 30 seconds. The data worker stops acquisition,
+clears both journal sectors before data sectors, and verifies one sector per
+pass. `CLEAR_STATUS` reports progress. A disconnect does not cancel an accepted
+clear. After all sectors are blank, the worker creates a fresh catalog and
+starts logging when the sensors are ready. After a power interruption during
+clearing, remaining unrecognized data may require clearing again. Files already
+downloaded to a computer are unaffected.
+
 STATUS advertises `firmware=storage-2 metadata=1 unpin=1 events=1` with UID,
 state, active file, durable export-frame count, physical usage, queue/drop/fault
 counters, event count, armed state, remaining capture seconds and missed triggers.
@@ -210,9 +224,11 @@ flash SPI share a mutex; flash BUSY waits release it and sleep. JEDEC must be
 EF 40 16. Reads split into 256-byte transfers; program/erase verify results.
 Faults stop persistence, preserve uncertain data and leave live sensing available.
 
-Print history includes JEDEC/recovery status, boot readback, file starts, capture
-trigger/completion, durable counts and validated latest-record payload bytes read
-back through flash. Prints are retrieved through LOG_READ and saved by the client.
+Print history includes JEDEC/recovery status, file starts and capture
+trigger/completion. The worker reports one validated sample readback per boot
+after the first durable data is recorded. A catalog prefix dump is printed only
+when mount fails. Use STATUS for ongoing durable counts. Prints are retrieved
+through LOG_READ and saved by the client.
 The heartbeat thread has been removed.
 
 ## Verification

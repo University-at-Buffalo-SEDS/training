@@ -39,7 +39,10 @@ int usb_parse_command(const char *line, usb_command *out)
                  {"LIVE", USB_CMD_LIVE, 0},
                  {"META", USB_CMD_META, 1},
                  {"UNPIN", USB_CMD_UNPIN, 1},
-                 {"EVENTS", USB_CMD_EVENTS, 0}};
+                 {"EVENTS", USB_CMD_EVENTS, 0},
+                 {"CLEAR_PREPARE", USB_CMD_CLEAR_PREPARE, 0},
+                 {"CLEAR_CONFIRM", USB_CMD_CLEAR_CONFIRM, 1},
+                 {"CLEAR_STATUS", USB_CMD_CLEAR_STATUS, 0}};
     memset(out, 0, sizeof(*out));
     for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); ++i)
     {

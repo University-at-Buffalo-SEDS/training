@@ -279,11 +279,15 @@ int main(void)
     regs[SPI_BARO][3] = 0x10;
     regs[SPI_ACCEL][3] = 0;
     sensors_read(&raw, 1040000);
-    assert(raw.flags == (15 | 32) && raw.baro_age_us == 40000 && raw.errors == SENSOR_STALE);
+    assert(raw.flags == (15 | 32) && raw.baro_age_us == 40000 && raw.errors == 0);
     fail_rx = 1;
     sensors_read(&raw, 1050000);
     fail_rx = 0;
-    assert(raw.flags == 12 && (raw.errors & SENSOR_READ_ERROR) && raw.baro_age_us == 50000);
+    assert(raw.flags == 12 && raw.errors == SENSOR_READ_ERROR && raw.baro_age_us == 50000);
+    sensors_read(&raw, 1200000);
+    assert(raw.baro_age_us == SENSOR_BARO_MAX_AGE_US && raw.errors == 0);
+    sensors_read(&raw, 1201000);
+    assert(raw.baro_age_us == 201000 && raw.errors == SENSOR_STALE);
     assert(!locked && selected == -1);
     uint8_t bytes[2] = {0x80, 0}, data;
     fail_tx = 1;

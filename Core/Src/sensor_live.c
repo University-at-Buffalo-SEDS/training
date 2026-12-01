@@ -47,7 +47,8 @@ int sensor_live_read(logger_record frame[2], uint32_t *age_ms)
     sensor_processed processed;
     record_process(&frame[1], &frame[0], &sensors_metadata, reference_pa, &processed);
     /* A cached but recent sample is fine; never anchor to invalid/stalled data. */
-    if (reference_pa == 0 && (processed.flags & 12) == 12 && processed.baro_age_us <= 200000 &&
+    if (reference_pa == 0 && (processed.flags & 12) == 12 &&
+        processed.baro_age_us <= SENSOR_BARO_MAX_AGE_US &&
         *age_ms <= 200)
     {
         reference_pa = processed.pressure_pa;

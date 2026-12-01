@@ -321,6 +321,8 @@ static int mount_impl(storage *s)
     {
         /* Blank metadata alone does not authorize overwriting unknown logs. */
         e = erased(s, 0, STORAGE_SECTORS * 4096);
+        if (e == STORE_CORRUPT)
+            return STORE_NO_CATALOG;
         if (e)
             return e;
         s->next_id = 1;
@@ -409,7 +411,7 @@ static int mount_impl(storage *s)
             v->target_us = get64(d + 48);
             v->end_us = get64(d + 56);
             v->source_count = get32(d + 64);
-            if (!v->generation || !v->epoch || !v->reasons || v->reasons > 7 ||
+            if (!v->generation || !v->epoch || !v->reasons || v->reasons > LAUNCH_REASON_MASK ||
                 v->source_count > STORAGE_EVENT_SOURCES || !v->source_count || v->incomplete > 1 ||
                 v->state < SESSION_OPEN || v->state > SESSION_DELETING ||
                 v->begin_us > v->trigger_us || v->target_us < v->trigger_us ||
@@ -603,6 +605,34 @@ int storage_mount(storage *s, const storage_io *io)
     int e = mount_impl(s);
     if (e)
         s->fault = (uint32_t)e;
+    return e;
+}
+
+int storage_clear_sector(storage *s, uint32_t sector)
+{
+    if (sector >= STORAGE_SECTORS)
+        return STORE_BOUNDS;
+    uint32_t address = sector * STORAGE_SECTOR_SIZE;
+    int e = erased(s, address, STORAGE_SECTOR_SIZE);
+    if (e != STORE_CORRUPT)
+        return e;
+    if (s->io.erase(s->io.context, address))
+        return STORE_IO;
+    return erased(s, address, STORAGE_SECTOR_SIZE);
+}
+
+int storage_clear_finish(storage *s)
+{
+    storage_io io = s->io;
+    /* Preserve file numbering if the previous catalog was readable. */
+    uint32_t next_id = s->mounted && s->next_id && s->next_id < UINT32_MAX ? s->next_id : 1;
+    memset(s, 0, sizeof(*s));
+    s->io = io;
+    s->active = NO_ACTIVE;
+    s->next_id = next_id;
+    s->journal_slot = 1;
+    int e = save_journal(s);
+    s->mounted = e == STORE_OK;
     return e;
 }
 
@@ -1323,7 +1353,8 @@ storage_event *storage_event_find(storage *s, uint32_t id)
 static int protect_event(storage *s, uint32_t id, uint64_t time, unsigned reasons, int recovered)
 {
     storage_session *primary = storage_find(s, id);
-    if (!primary || primary->format != 2 || !primary->records || !reasons || reasons > 7)
+    if (!primary || primary->format != 2 || !primary->records || !reasons ||
+        reasons > LAUNCH_REASON_MASK)
         return STORE_STATE;
     storage_event *v = NULL;
     for (unsigned i = 0; i < STORAGE_MAX_EVENTS; ++i)
@@ -1417,7 +1448,7 @@ static int protect_event(storage *s, uint32_t id, uint64_t time, unsigned reason
  * entry. Mount uses the marker to recover an interrupted catalog update. */
 int storage_trigger(storage *s, const logger_record *raw, unsigned reasons)
 {
-    if (!raw || !reasons || reasons > 7 || s->fault || s->active == NO_ACTIVE)
+    if (!raw || !reasons || reasons > LAUNCH_REASON_MASK || s->fault || s->active == NO_ACTIVE)
         return STORE_STATE;
     storage_session *p = &s->sessions[s->active];
     if (p->format != 2 || p->event_id)
@@ -1441,7 +1472,7 @@ int storage_event_note(storage *s, unsigned reasons)
     storage_event *v = storage_event_find(s, s->sessions[s->active].id);
     if (!v || v->state != SESSION_OPEN)
         return STORE_STATE;
-    unsigned combined = v->reasons | (reasons & 7U);
+    unsigned combined = v->reasons | (reasons & LAUNCH_REASON_MASK);
     if (combined == v->reasons)
         return STORE_OK;
     v->reasons = combined;

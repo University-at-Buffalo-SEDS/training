@@ -341,13 +341,44 @@ int main(void)
     memset(media, 255, sizeof(media));
     media[123456] = 0;
     before = mutations;
-    assert(storage_service_init(&model_io) == STORE_CORRUPT && mutations == before);
+    assert(storage_service_init(&model_io) == STORE_NO_CATALOG && mutations == before);
     request("STATUS");
-    assert(strstr((char *)result.bytes, "state=FAULT"));
+    assert(strstr((char *)result.bytes, "state=FAULT") && strstr((char *)result.bytes, "fault=8"));
     request("READ 1 0 80");
     assert(strstr((char *)result.bytes, "ERR STATE"));
     request("LIST");
     assert(!strcmp((char *)result.bytes, "OK END\n"));
+
+    /* Clearing a faulted chip requires a valid token from this connection. */
+    unsigned long clear_token;
+    char confirm_clear[64];
+    request("CLEAR_PREPARE");
+    assert(sscanf((char *)result.bytes, "OK CLEAR_PREPARE %lu", &clear_token) == 1);
+    snprintf(confirm_clear, sizeof(confirm_clear), "CLEAR_CONFIRM %lu", clear_token);
+    usb_connection_changed();
+    request(confirm_clear);
+    assert(strstr((char *)result.bytes, "ERR TOKEN") && mutations == before);
+    request("CLEAR_PREPARE");
+    assert(sscanf((char *)result.bytes, "OK CLEAR_PREPARE %lu", &clear_token) == 1);
+    snprintf(confirm_clear, sizeof(confirm_clear), "CLEAR_CONFIRM %lu", clear_token);
+    request(confirm_clear);
+    assert(!strcmp((char *)result.bytes, "OK CLEAR_CONFIRM\n"));
+    request("STATUS");
+    assert(strstr((char *)result.bytes, "state=CLEARING"));
+    request("LIST");
+    assert(strstr((char *)result.bytes, "ERR CLEARING"));
+    usb_connection_changed();
+    for (unsigned i = 0; i < STORAGE_SECTORS + 2; ++i)
+        storage_service_step();
+    request("CLEAR_STATUS");
+    assert(strstr((char *)result.bytes, "state=DONE done=1024 total=1024 error=0"));
+    assert(media[123456] == 255 && acquisition.running);
+    for (unsigned i = 0; i < 8; ++i)
+        feed(i, 1365);
+    request("STOP");
+    request("LIST");
+    assert(strstr((char *)result.bytes, "OK SESSION 1 1 1280 0"));
+
     /* Boot waits for required sensors and a recent pressure, then starts once. */
     memset(media, 255, sizeof(media));
     acquisition.devices = 3;

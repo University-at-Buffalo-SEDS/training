@@ -21,6 +21,7 @@ enum
     CMD_START,
     CMD_EVENTS
 };
+enum { CLEAR_IDLE, CLEAR_RUNNING, CLEAR_DONE, CLEAR_FAILED };
 static struct
 {
     storage disk;
@@ -28,6 +29,7 @@ static struct
     uint32_t connection, lease_until[STORAGE_MAX_SESSIONS];
     uint32_t token_id, token_generation, token, token_until, token_counter;
     uint32_t confirmed_id, confirmed_generation, confirmed_token, confirmed_operation;
+    uint32_t clear_token, clear_until, clear_state, clear_sector, clear_error, clear_stop_tick;
     uint32_t boot_start, starting, stopping, stop_tick, full, forced_fault, storage_drops,
         last_sequence;
     float reference;
@@ -84,7 +86,7 @@ static void line(const char *format, ...)
 static void error(int e)
 {
     static const char *names[] = {
-        "OK", "STORAGE", "CORRUPT", "FULL", "STATE", "BOUNDS", "NOT_FOUND", "PARAM"};
+        "OK", "STORAGE", "CORRUPT", "FULL", "STATE", "BOUNDS", "NOT_FOUND", "PARAM", "NO_CATALOG"};
     line("ERR %s storage_code=%u\n",
          (unsigned)e < sizeof(names) / sizeof(names[0]) ? names[e] : "STORAGE",
          (unsigned)e);
@@ -92,6 +94,8 @@ static void error(int e)
 
 static const char *state(void)
 {
+    if (service.clear_state == CLEAR_RUNNING)
+        return "CLEARING";
     if (service.disk.fault || service.forced_fault)
         return "FAULT";
     if (service.stopping)
@@ -139,7 +143,7 @@ static int pressure_reference(float *reference)
     if (!sensor_live_raw(&raw, &age) || age > 200)
         return 0;
     record_process(&result, &raw, &sensors_metadata, 0, &values);
-    if ((values.flags & 12) != 12 || values.baro_age_us > 200000)
+    if ((values.flags & 12) != 12 || values.baro_age_us > SENSOR_BARO_MAX_AGE_US)
         return 0;
     *reference = values.pressure_pa;
     return 1;
@@ -205,7 +209,7 @@ static void status(void)
     uint32_t remaining = v && v->state == SESSION_OPEN && v->target_us > service.now_us
                              ? (uint32_t)((v->target_us - service.now_us + 999999) / 1000000)
                              : 0;
-    line("OK STATUS protocol=1 firmware=storage-2 metadata=1 unpin=1 events=1 state=%s active=%lu "
+    line("OK STATUS protocol=1 firmware=storage-2 metadata=1 unpin=1 events=1 clear=1 state=%s active=%lu "
          "storage=%s "
          "durable=%lu phys_bytes=%lu used_sectors=%lu free_sectors=%lu proc_drop=%lu raw_drop=%lu "
          "processed_drop=%lu "
@@ -274,6 +278,12 @@ static void operation_status(uint32_t operation)
 static void command(void)
 {
     usb_command *c = &service.command;
+    if (service.clear_state == CLEAR_RUNNING && c->opcode != USB_CMD_STATUS &&
+        c->opcode != USB_CMD_CLEAR_STATUS)
+    {
+        line("ERR CLEARING flash_clear_in_progress\n");
+        return;
+    }
     storage_session *p = storage_find(&service.disk, c->id);
     switch (c->opcode)
     {
@@ -425,10 +435,83 @@ static void command(void)
     case USB_CMD_OP_STATUS:
         operation_status(c->id);
         break;
+    case USB_CMD_CLEAR_PREPARE:
+        if (++service.token_counter == 0)
+            ++service.token_counter;
+        service.clear_token = service.token_counter;
+        service.clear_until = tx_time_get() + 30 * TX_TIMER_TICKS_PER_SECOND;
+        if (!service.clear_until)
+            service.clear_until = 1;
+        line("OK CLEAR_PREPARE %lu\n", (unsigned long)service.clear_token);
+        break;
+    case USB_CMD_CLEAR_CONFIRM:
+        if (!service.clear_token || c->id != service.clear_token || expired(service.clear_until))
+        {
+            line("ERR TOKEN invalid_or_expired_confirmation\n");
+            break;
+        }
+        service.clear_token = service.clear_until = 0;
+        stop_recording();
+        service.disk.active = NO_ACTIVE;
+        service.clear_stop_tick = tx_time_get();
+        service.clear_state = CLEAR_RUNNING;
+        service.clear_sector = service.clear_error = service.event_armed = 0;
+        line("OK CLEAR_CONFIRM\n");
+        break;
+    case USB_CMD_CLEAR_STATUS:
+    {
+        static const char *names[] = {"IDLE", "RUNNING", "DONE", "FAILED"};
+        line("OK CLEAR_STATUS state=%s done=%lu total=%u error=%lu\n",
+             names[service.clear_state], (unsigned long)service.clear_sector,
+             STORAGE_SECTORS, (unsigned long)service.clear_error);
+        break;
+    }
     default:
         line("ERR MALFORMED unsupported_storage_command\n");
         break;
     }
+}
+
+static void clear_step(void)
+{
+    int e;
+    if (!acquisition_stopped() || queued_records())
+    {
+        if ((ULONG)(tx_time_get() - service.clear_stop_tick) < 2 * TX_TIMER_TICKS_PER_SECOND)
+            return;
+        e = STORE_STATE;
+    }
+    else if (service.clear_sector < STORAGE_SECTORS)
+    {
+        /* Remove both journals before touching their data extents. If power
+         * fails later, boot will reject the remaining unowned data. */
+        e = storage_clear_sector(&service.disk, service.clear_sector);
+        if (!e)
+        {
+            ++service.clear_sector;
+            return;
+        }
+    }
+    else
+        e = storage_clear_finish(&service.disk);
+
+    service.stopping = 0;
+    if (e)
+    {
+        service.disk.mounted = 0;
+        service.disk.fault = service.clear_error = (uint32_t)e;
+        service.clear_state = CLEAR_FAILED;
+        printf("FLASH clear failed sector=%lu error=%u\n",
+               (unsigned long)service.clear_sector, (unsigned)e);
+        return;
+    }
+    memset(service.lease_until, 0, sizeof(service.lease_until));
+    service.token = service.token_until = service.confirmed_operation = 0;
+    service.full = service.forced_fault = service.storage_drops = service.last_sequence = 0;
+    service.pending_reasons = service.missed_events = 0;
+    service.clear_state = CLEAR_DONE;
+    service.boot_start = 1;
+    printf("FLASH clear complete; waiting to restart logging\n");
 }
 
 static storage_event *active_event(void)
@@ -613,9 +696,11 @@ void storage_service_step(void)
         service.connection = usb_connection;
         memset(service.lease_until, 0, sizeof(service.lease_until));
         service.token = service.token_until = service.confirmed_operation = 0;
+        service.clear_token = service.clear_until = 0;
         service.pending = service.reply_ready = 0;
     }
-    if (service.disk.fault || service.forced_fault || service.full)
+    if (service.clear_state != CLEAR_RUNNING &&
+        (service.disk.fault || service.forced_fault || service.full))
         stop_recording();
     if (service.boot_start && !service.disk.fault && !service.full && !service.disk.delete_id)
     {
@@ -666,7 +751,7 @@ void storage_service_step(void)
     }
     /* Close only after acquisition and processing have finished and the
      * data queue has drained. The timeout reports a stalled producer. */
-    if (service.stopping)
+    if (service.stopping && service.clear_state != CLEAR_RUNNING)
     {
         ULONG enqueued = 0;
         tx_queue_info_get(&records_to_data, NULL, &enqueued, NULL, NULL, NULL, NULL);
@@ -781,6 +866,11 @@ void storage_service_step(void)
     }
     /* Journal updates and erase steps can block on flash. Defer maintenance
      * while samples are backed up in the queue. */
+    if (service.clear_state == CLEAR_RUNNING)
+    {
+        clear_step();
+        return;
+    }
     service.event_armed = (uint32_t)armed();
     if (service.pending_reasons && active_event() && queued_records() <= 16)
     {

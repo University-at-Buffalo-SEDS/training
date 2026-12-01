@@ -18,7 +18,8 @@ enum
     STORE_STATE,
     STORE_BOUNDS,
     STORE_NOT_FOUND,
-    STORE_PARAM
+    STORE_PARAM,
+    STORE_NO_CATALOG
 };
 enum
 {
@@ -77,6 +78,10 @@ typedef struct
  * success. Programs may not cross a 256-byte page. Never auto-format nonblank
  * unknown media. On uncertainty, stop writes and require recovery/reset. */
 int storage_mount(storage *s, const storage_io *io);
+/* Caller must stop recording and explicitly authorize clearing every sector.
+ * Finish only after every sector has been verified blank. */
+int storage_clear_sector(storage *s, uint32_t sector);
+int storage_clear_finish(storage *s);
 storage_session *storage_find(storage *s, uint32_t id);
 int storage_start(storage *s, const sensor_metadata *metadata, float reference_pa, uint32_t *id);
 int storage_append(storage *s, const logger_record *record);

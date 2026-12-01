@@ -19,7 +19,10 @@ typedef enum
     USB_CMD_LIVE,
     USB_CMD_META,
     USB_CMD_UNPIN,
-    USB_CMD_EVENTS
+    USB_CMD_EVENTS,
+    USB_CMD_CLEAR_PREPARE,
+    USB_CMD_CLEAR_CONFIRM,
+    USB_CMD_CLEAR_STATUS
 } usb_opcode;
 
 /* Wire-independent, copied 64-byte command. Set connection/request in adapter. */

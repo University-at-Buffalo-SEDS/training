@@ -1,4 +1,5 @@
 #include "compact_record.h"
+#include "launch_detector.h"
 #include "usb_protocol.h"
 #include <string.h>
 
@@ -47,7 +48,7 @@ int compact_page_add(uint8_t b[256], const logger_record *r, unsigned trigger)
     const uint8_t *p = r->bytes + 16;
     if (r->bytes[0] != 1 || r->bytes[1] != 1 || r->bytes[2] != 32 || r->bytes[3] ||
         get32(p) > 255 || get32(p + 16) > 0xffffff || get32(p + 20) > 0xffffff ||
-        get32(p + 28) > 15 || trigger > 7 || b[5] >= 8)
+        get32(p + 28) > 15 || trigger > LAUNCH_REASON_MASK || b[5] >= 8)
         return 0;
     /* Anchor the first sample with full sequence and timestamp values. Later
      * samples store deltas at the acquisition clock’s 1 ms resolution. */
@@ -88,7 +89,7 @@ int compact_page_add(uint8_t b[256], const logger_record *r, unsigned trigger)
 
 int compact_page_valid(const uint8_t b[256], uint32_t session)
 {
-    if (memcmp(b, "DRP2", 4) || b[4] != 2 || !b[5] || b[5] > 8 || b[6] > 7 ||
+    if (memcmp(b, "DRP2", 4) || b[4] != 2 || !b[5] || b[5] > 8 || b[6] > LAUNCH_REASON_MASK ||
         (b[6] ? b[7] >= b[5] : b[7] != 0) || get32(b + 20) != session || get32(b + 252) != 0 ||
         get32(b + 248) != usb_crc32(b, 248))
         return 0;

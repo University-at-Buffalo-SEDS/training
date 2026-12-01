@@ -3,6 +3,55 @@
 #include <math.h>
 #include <stdio.h>
 
+static void test_shallow_descent(void)
+{
+    launch_detector d;
+    launch_detector_reset(&d);
+    sensor_processed s = {.accel = {0, 0, 9.80665f}};
+    unsigned detected = 0;
+    for (unsigned i = 0; i < 600; ++i)
+    {
+        /* The barometer updates at 25 Hz while acceleration stays near 1 g. */
+        s.flags = i % 4 == 0 ? 0x1dd : 0x11d;
+        s.altitude_m = -0.0065f * i + (i % 8 == 0 ? 0.02f : -0.02f);
+        unsigned reason = launch_detector_update(&d, i * 10000, &s);
+        if (reason)
+        {
+            assert(reason == LAUNCH_DESCENT && i >= 200 && i <= 230);
+            ++detected;
+        }
+    }
+    assert(detected == 1);
+
+    /* A shallow step, level noise, ascent, or a slow drift must not trigger. */
+    for (unsigned scenario = 0; scenario < 4; ++scenario)
+    {
+        launch_detector_reset(&d);
+        s.flags = 0x1dd;
+        for (unsigned i = 0; i < 150; ++i)
+        {
+            switch (scenario)
+            {
+            case 0: s.altitude_m = i < 50 ? 0 : -1.5f; break;
+            case 1: s.altitude_m = i % 2 ? -0.05f : 0.05f; break;
+            case 2: s.altitude_m = 0.026f * i; break;
+            default: s.altitude_m = -0.008f * i; break;
+            }
+            assert(!launch_detector_update(&d, i * 40000, &s));
+        }
+    }
+
+    /* A gap in fresh altitude conversions discards the old trend even if
+     * fresh acceleration samples keep arriving. */
+    launch_detector_reset(&d);
+    for (unsigned i = 0; i < 90; ++i)
+    {
+        s.flags = i < 40 || i >= 48 ? 0x1dd : 0x11d;
+        s.altitude_m = -0.026f * i;
+        assert(!launch_detector_update(&d, i * 40000, &s));
+    }
+}
+
 int main(void)
 {
     launch_detector d;
@@ -51,6 +100,7 @@ int main(void)
     s.accel[2] = NAN;
     for (unsigned i = 0; i < 20; ++i)
         assert(!launch_detector_update(&d, i * 10000, &s));
-    puts("Launch/drop thresholds, debounce, invalid channels and stale barometer tests passed.");
+    test_shallow_descent();
+    puts("Launch/drop thresholds, shallow descent, debounce and stale barometer tests passed.");
     return 0;
 }

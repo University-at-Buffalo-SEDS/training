@@ -8,7 +8,8 @@
  *  0–3    "DRP2" magic identifies the page format.
  *  4      Format version, currently 2.
  *  5      Number of populated sample slots (1–8 on a committed page).
- *  6      Trigger reason mask (1 acceleration, 2 freefall, 4 barometer).
+ *  6      Trigger reason mask (1 acceleration, 2 freefall, 4 barometric
+ *         shift, 8 sustained descent).
  *  7      Zero-based index of the trigger sample. Zero when the mask is zero.
  *  8–11   Sequence number of the first sample.
  * 12–19   Acquisition timestamp of the first sample in microseconds.

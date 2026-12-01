@@ -59,7 +59,7 @@ int main(void)
     memset(media, 255, sizeof(media));
     media[1000000] = 0;
     mutations = 0;
-    assert(storage_mount(&disk, &model_io) == STORE_CORRUPT && mutations == 0);
+    assert(storage_mount(&disk, &model_io) == STORE_NO_CATALOG && mutations == 0);
     uint8_t body[512];
     assert(storage_read(&disk, 1, 0, body, 80) == STORE_STATE);
     virgin();

@@ -20,12 +20,16 @@ python3 -m venv .venv
 ```
 
 The GUI also needs Tkinter (provided by a Python distribution with Tk support).
-Choose the UBSEDS CrashNBurn Datalogger CDC port, set a save folder, then Connect. The GUI displays
+Choose **UBSEDS CrashNBurn Datalogger**, set a save folder, then Connect. The
+port picker shows the USB product name alongside its serial path. On macOS the
+path is still named `/dev/cu.usbmodem…`. The GUI displays
 prints and automatically appends their original bytes to a timestamped `.log`,
 with capture offsets, gaps, and timestamps in `.log.jsonl`. Open saved print log
 loads a previous capture. Status/Start/Stop/List and Download selected run in a
-background worker so the window stays responsive. Download selected stops normal
-logging before exporting. An active protected capture cannot be stopped or
+background worker so the window stays responsive. The download bar shows verified
+bytes saved and starts at the verified offset when resuming. It shows
+**Finalizing export…** while the client saves the export and generates CSV.
+Download selected stops normal logging before exporting. An active protected capture cannot be stopped or
 downloaded; other closed files can be downloaded while it continues.
 
 Device status shows recording state, active session, durable export records, actual flash data usage and storage drops. Click Start after a Stop/download to begin another
@@ -33,12 +37,17 @@ session. Delete selected stops recording, asks for explicit confirmation and
 shows deletion progress. Successful downloads release their export pin. An
 interrupted read/export stays pinned until disconnect or 30 seconds of inactivity;
 reconnect before deleting if still pinned. Initial
-recovery can take several seconds. FAULT never formats unknown flash. Normal compact history rolls in roughly
+recovery can take several seconds. If STATUS reports that flash contains data
+without a valid logger catalog, **Clear flash…** can initialize it after you
+confirm. This erases all on-board data, including protected launch files.
+The board reports progress and starts logging again once the flash is ready
+and the sensors provide a valid pressure reference. Normal compact history rolls in roughly
 20-second files and older unprotected history is reclaimed automatically.
 Protected files and legacy recordings require explicit deletion.
 
 The **Protected launch/drop files** tab lists captures triggered by acceleration
-spikes, freefall or fresh barometric shifts. They preserve 20 seconds before and
+spikes, freefall, rapid barometric shifts or a sustained descent of about
+0.5 m/s or faster over two seconds. They preserve 20 seconds before and
 five minutes after the first trigger; later triggers combine reasons. Early-boot
 or interrupted captures are marked incomplete. At 100 Hz a full capture uses
 about 1 MiB of compact flash storage, with raw and processed data reconstructed
@@ -53,8 +62,11 @@ flags, errors and timestamps in a `*-sensors.jsonl` file beside the print captur
 Invalid readings are labeled; old snapshots show STALE. Live snapshots are not
 a lossless 100 Hz recording. Downloads pause polling.
 Relative altitude is shown in meters: the first valid pressure after connecting
-defines 0 m, and the reference stays fixed until reconnecting. Pressure and
-temperature remain visible, and saved snapshots include altitude.
+defines 0 m. Use **Zero live altitude** while stationary to set a new display
+reference from a recent pressure reading. The display reference resets on
+reconnect and has no effect on flash recordings or detection. Saved snapshots
+keep the board's altitude and include the display altitude and reference
+pressure after a manual zero.
 
 Connection setup waits for DTR to settle and verifies STATUS before reporting
 success. Transient startup failures get up to three handshake attempts; session
@@ -108,7 +120,16 @@ Current firmware advertises `metadata=1`. The client retrieves and validates
 the session header, saves its original bytes and decoded sensor configuration,
 factory trim and pressure reference in the manifest, and validates each durable
 record's schema/CRC/commit. It generates `.csv` with raw counts and processed
-SI values, flags, errors and relative altitude. Invalid channels are blank.
+SI values, flags, errors and relative altitude. Each matched sample has one
+row with both raw counts and processed values. The `flags`, `errors` and
+`baro_age_us` columns reflect the processed frame when present, and the
+`raw_*` status columns describe the raw frame. The `baro_fresh` column is
+`1` when a new conversion arrived and `0` otherwise. For captures from older
+firmware, the client suppresses the stale error bit for valid barometer data
+up to 200 ms old. Other error bits remain visible. Invalid channels are
+blank. Legacy records without a matching frame keep a raw- or processed-only
+row. Downloading an already saved session regenerates its CSV from the local
+binary after verifying it.
 Older firmware without metadata support retains binary-only export.
 
 An interrupted download leaves a `.part` file. Reconnect and rerun the same

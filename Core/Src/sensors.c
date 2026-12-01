@@ -149,5 +149,7 @@ void sensors_read(sensor_raw *s, uint64_t now_us)
         s->flags |= SENSOR_PRESSURE | SENSOR_TEMP;
         if (fresh) s->flags |= (SENSOR_PRESSURE | SENSOR_TEMP) << 4;
     } else s->baro_age_us = UINT32_MAX;
-    if (!fresh) s->errors |= SENSOR_STALE;
+    /* Polling runs faster than the barometer. Reusing its latest conversion
+     * is normal until the reading is overdue or no conversion has arrived. */
+    if (s->baro_age_us > SENSOR_BARO_MAX_AGE_US) s->errors |= SENSOR_STALE;
 }

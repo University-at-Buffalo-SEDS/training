@@ -165,7 +165,7 @@ int main(void)
         disk = snapshot;
         memcpy(media, saved_media, sizeof(media));
         cut_after = (int)cut;
-        (void)storage_trigger(&disk, &trigger, LAUNCH_BARO);
+        (void)storage_trigger(&disk, &trigger, LAUNCH_DESCENT);
         cut_after = -1;
         assert(!storage_mount(&reboot, &model_io));
         v = storage_event_find(&reboot, event);
@@ -173,7 +173,7 @@ int main(void)
             assert(!v); /* Trigger page itself never committed. */
         else
         {
-            assert(v && v->incomplete && v->samples == 11 && v->reasons == LAUNCH_BARO);
+            assert(v && v->incomplete && v->samples == 11 && v->reasons == LAUNCH_DESCENT);
             assert(storage_reclaim_begin(&reboot, event, &operation) == STORE_STATE);
         }
     }

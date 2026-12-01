@@ -24,9 +24,9 @@ alignment/calibration remains a board qualification step.
 Acceleration freshness uses data-ready status. Gyro data-ready is a short pulse
 unsuitable for polling; its 200 Hz conversion rate exceeds the 100 Hz poll rate.
 Barometer status is checked once per poll. Cached ADC data retains validity and
-age, with freshness clear and stale status set. Read failures report errors
-separately from a successful status read with no new data. No barometer data is
-valid before its first successful read.
+age with freshness clear. The stale error is set only before the first
+conversion or when the last conversion is more than 200 ms old. SPI read
+failures set a separate error bit.
 
 ## Storage task boundary
 
