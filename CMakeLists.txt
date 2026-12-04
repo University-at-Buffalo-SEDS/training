@@ -56,6 +56,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/launch_detector.c
     Core/Src/storage_service.c
     # Add Core/Src/storage.c when the training storage engine is implemented.
+    Src/Core/storage.c
     Core/Src/sensors.c
     Core/Src/records.c
     Core/Src/acquisition.c
